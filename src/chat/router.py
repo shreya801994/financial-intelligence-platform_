@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import html
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional
 
@@ -155,10 +156,22 @@ def _needs_fresh_docs(chunks: List[Dict[str, Any]], max_age_days: int = 7) -> bo
 # ---------------------------------------------------------------------------
 
 
+def _is_lightweight_mode() -> bool:
+    return os.getenv("LIGHTWEIGHT_PRODUCTION", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
 def _run_sentiment_on_texts(texts: List[str]) -> Optional[Dict[str, Any]]:
     """Run ``fin_news_model`` across retrieved texts and aggregate scores."""
     if not texts:
         return None
+    if _is_lightweight_mode():
+        res = _keyword_sentiment(" ".join(texts))
+        res["source_count"] = len(texts[:8])
+        return res
     try:
         from src.ml.fin_news_model import batch_predict
 
@@ -357,14 +370,27 @@ def _run_pdf_fetch(
 
             ranked_chunks = chunks[:top_k]
             try:
-                import numpy as np
-                from src.rag.embedder import embed_texts
+                if _is_lightweight_mode():
+                    q_tokens = set(re.findall(r"[a-z0-9]+", query.lower()))
+                    ranked_chunks = sorted(
+                        chunks,
+                        key=lambda c: len(
+                            q_tokens
+                            & set(re.findall(r"[a-z0-9]+", c["content"].lower()))
+                        ),
+                        reverse=True,
+                    )[:top_k]
+                else:
+                    import numpy as np
+                    from src.rag.embedder import embed_texts
 
-                q_vec = embed_texts([query])[0].astype(np.float32)
-                c_vecs = embed_texts([c["content"] for c in chunks]).astype(np.float32)
-                scores = c_vecs @ q_vec
-                top_idx = np.argsort(scores)[::-1][:top_k]
-                ranked_chunks = [chunks[int(i)] for i in top_idx]
+                    q_vec = embed_texts([query])[0].astype(np.float32)
+                    c_vecs = embed_texts([c["content"] for c in chunks]).astype(
+                        np.float32
+                    )
+                    scores = c_vecs @ q_vec
+                    top_idx = np.argsort(scores)[::-1][:top_k]
+                    ranked_chunks = [chunks[int(i)] for i in top_idx]
             except Exception as exc:
                 log.warning("In-memory chunk ranking failed (%s); returning leading chunks.", exc)
 

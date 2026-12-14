@@ -7,20 +7,24 @@ The embedding dimension must match the ``PGVECTOR_DIM`` defined in ``.env.exampl
 
 from typing import List
 import os
-from pathlib import Path
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
 # Resolve model directory – we use a lightweight pretrained model.
 _MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 _MODEL = None
 
 
-def _get_model() -> SentenceTransformer:
+def _get_model():
     """Lazy-load the SentenceTransformer model, preferring local cache."""
     global _MODEL
+    if os.getenv("LIGHTWEIGHT_PRODUCTION", "").strip().lower() in {"1", "true", "yes"}:
+        raise RuntimeError(
+            "SentenceTransformer is disabled in LIGHTWEIGHT_PRODUCTION mode."
+        )
     if _MODEL is None:
+        from sentence_transformers import SentenceTransformer
+
         try:
             _MODEL = SentenceTransformer(_MODEL_NAME, local_files_only=True)
         except Exception:

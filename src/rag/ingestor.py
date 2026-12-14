@@ -5,14 +5,13 @@ Utilities to chunk raw text, embed chunks, and bulk‑insert them into the
 ``document_chunks`` table.
 """
 
+import os
 from typing import List, Dict, Any
-from pathlib import Path
 
 import numpy as np
 from sqlalchemy.orm import Session
 
 from .chunker import chunk_text
-from .embedder import embed_texts
 from ..database import DocumentChunk, get_session
 
 
@@ -31,17 +30,31 @@ def ingest_text(
     if not chunks:
         return 0
 
-    # Step 2: embed all chunk contents in one batch
-    texts = [c["content"] for c in chunks]
-    embeddings = embed_texts(texts)  # shape (n, dim)
+    lightweight = os.getenv("LIGHTWEIGHT_PRODUCTION", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    embeddings = None
+    if not lightweight:
+        from .embedder import embed_texts
+
+        # Step 2: embed all chunk contents in one batch
+        texts = [c["content"] for c in chunks]
+        embeddings = embed_texts(texts)  # shape (n, dim)
 
     # Step 3: create DocumentChunk ORM objects
     objects = []
     for idx, chunk in enumerate(chunks):
+        emb_bytes = (
+            b""
+            if embeddings is None
+            else np.asarray(embeddings[idx], dtype=np.float32).tobytes()
+        )
         obj = DocumentChunk(
             content=chunk["content"],
             meta=metadata,
-            embedding=np.asarray(embeddings[idx], dtype=np.float32).tobytes(),
+            embedding=emb_bytes,
             source_url=source_url,
         )
         objects.append(obj)

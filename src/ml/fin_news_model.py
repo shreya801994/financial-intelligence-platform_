@@ -11,9 +11,6 @@ import os
 from pathlib import Path
 from typing import Dict, List
 
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
-import torch
-
 # Resolve the directory containing the model weights (relative to this file)
 _WEIGHTS_ROOT = Path(__file__).parent / "fin_news_model_weights"
 _MODEL_DIR = (
@@ -28,11 +25,24 @@ _tokenizer = None
 _model = None
 
 
+def _is_lightweight_mode() -> bool:
+    return os.getenv("LIGHTWEIGHT_PRODUCTION", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
 def _load_model():
     global _tokenizer, _model
+    if _is_lightweight_mode():
+        raise RuntimeError("fin_news_model is disabled in LIGHTWEIGHT_PRODUCTION mode.")
     if _tokenizer is None or _model is None:
         if not _MODEL_DIR.exists():
             raise FileNotFoundError(f"Fin‑news model directory not found: {_MODEL_DIR}")
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
         _tokenizer = AutoTokenizer.from_pretrained(_MODEL_DIR)
         _model = AutoModelForSequenceClassification.from_pretrained(
             _MODEL_DIR,
@@ -50,6 +60,8 @@ def predict_sentiment(text: str) -> Dict[str, object]:
         - ``confidence``: probability of the predicted label (0‑1 float)
         - ``scores``: raw class probabilities for all three classes
     """
+    import torch
+
     tokenizer, model = _load_model()
     inputs = tokenizer(text, return_tensors="pt", truncation=True, max_length=512)
     with torch.no_grad():
@@ -69,6 +81,8 @@ def batch_predict(texts: List[str]) -> List[Dict[str, object]]:
     """Predict sentiment for a list of texts efficiently (batched)."""
     if not texts:
         return []
+    import torch
+
     tokenizer, model = _load_model()
     inputs = tokenizer(texts, return_tensors="pt", padding=True, truncation=True, max_length=512)
     with torch.no_grad():

@@ -3,7 +3,7 @@ services:
     name: financial-intelligence-platform
     env: python
     region: oregon
-    plan: standard
+    plan: free
     buildCommand: "pip install --upgrade pip && pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -r requirements.txt"
     startCommand: "gunicorn src.dashboard.app:server --config gunicorn.conf.py"
     healthCheckPath: "/"
@@ -24,6 +24,8 @@ services:
         value: sentence-transformers/all-MiniLM-L6-v2
       - key: AGENT_ENABLED
         value: "false"
+      - key: LIGHTWEIGHT_PRODUCTION
+        value: "true"
       - key: DATABASE_URL
         sync: false
       - key: FRED_API_KEY

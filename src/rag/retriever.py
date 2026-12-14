@@ -9,9 +9,29 @@ requiring the ``pgvector`` SQL operator. Falls back gracefully on errors.
 from __future__ import annotations
 
 import logging
+import os
+import re
 from typing import Any, Dict, List, Optional
 
 log = logging.getLogger(__name__)
+
+
+def _is_lightweight_mode() -> bool:
+    return os.getenv("LIGHTWEIGHT_PRODUCTION", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _keyword_score(query_tokens: set[str], text: str) -> float:
+    if not query_tokens or not text:
+        return 0.0
+    doc_tokens = set(re.findall(r"[a-z0-9]+", text.lower()))
+    if not doc_tokens:
+        return 0.0
+    overlap = len(query_tokens & doc_tokens)
+    return round(overlap / max(len(query_tokens), 1), 4)
 
 
 def retrieve(
@@ -28,17 +48,22 @@ def retrieve(
     try:
         import numpy as np
         from sqlalchemy import select
-        from .embedder import embed_texts
         from src.database.database import DocumentChunk, get_session
     except ImportError as exc:
         log.warning("RAG retriever dependencies not available: %s", exc)
         return []
 
     try:
-        query_vec = embed_texts([query])[0].astype(np.float32)
-        q_norm = float(np.linalg.norm(query_vec))
-        if q_norm > 0:
-            query_vec = query_vec / q_norm
+        lightweight = _is_lightweight_mode()
+        query_tokens = set(re.findall(r"[a-z0-9]+", query.lower()))
+        query_vec = None
+        if not lightweight:
+            from .embedder import embed_texts
+
+            query_vec = embed_texts([query])[0].astype(np.float32)
+            q_norm = float(np.linalg.norm(query_vec))
+            if q_norm > 0:
+                query_vec = query_vec / q_norm
 
         with get_session() as session:
             stmt = select(DocumentChunk).limit(500)
@@ -54,13 +79,16 @@ def retrieve(
                     ):
                         continue
 
-                if not chunk.embedding:
-                    continue
-                vec = np.frombuffer(chunk.embedding, dtype=np.float32)
-                if vec.shape[0] != query_vec.shape[0]:
-                    continue
-                v_norm = float(np.linalg.norm(vec))
-                sim = float(np.dot(vec, query_vec) / v_norm) if v_norm > 0 else 0.0
+                if lightweight:
+                    sim = _keyword_score(query_tokens, chunk.content or "")
+                else:
+                    if not chunk.embedding or query_vec is None:
+                        continue
+                    vec = np.frombuffer(chunk.embedding, dtype=np.float32)
+                    if vec.shape[0] != query_vec.shape[0]:
+                        continue
+                    v_norm = float(np.linalg.norm(vec))
+                    sim = float(np.dot(vec, query_vec) / v_norm) if v_norm > 0 else 0.0
 
                 scored.append((
                     sim,
